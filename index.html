@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Debt Survivor: Pixel Edition</title>
+    <style>
+        :root { --gold: #ffcc00; --bg: #111; --card: #222; --danger: #e63946; --repair: #457b9d; --tree: #2a9d8f; }
+        body { font-family: 'Courier New', Courier, monospace; background: var(--bg); color: #fff; margin: 0; user-select: none; overflow-x: hidden; }
+        
+        #ui { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; background: #1a1a1a; padding: 10px; position: sticky; top: 0; z-index: 100; border-bottom: 2px solid #333; }
+        .screen { display: none; padding: 20px; max-width: 800px; margin: auto; animation: fadeIn 0.2s; padding-bottom: 80px; }
+        .active { display: block; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+        button { background: #333; color: white; border: 2px solid #555; padding: 10px; cursor: pointer; font-family: inherit; font-weight: bold; transition: 0.1s; image-rendering: pixelated; }
+        button:hover { background: #444; border-color: #777; transform: scale(1.02); }
+        button:active { transform: scale(0.95); }
+        .action-btn { background: var(--repair); color: #fff; width: 100%; height: 50px; font-size: 1.1em; margin-top: 10px; border-color: #1d3557; }
+
+        /* TEXTURAS PIXELADAS */
+        .pixel-tex { image-rendering: pixelated; image-rendering: crisp-edges; width: 64px; height: 64px; display: inline-block; }
+        .pixel-char { width: 96px; height: 96px; transition: transform 0.3s; }
+        
+        .item-card { background: var(--card); border: 2px solid #444; padding: 10px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; border-left: 6px solid var(--gold); }
+        
+        /* ESCENARIOS */
+        #shop-stage { background: #1a1a1a; background-image: radial-gradient(#333 1px, transparent 0); background-size: 20px 20px; border: 4px solid #444; border-radius: 4px; padding: 20px; text-align: center; margin-bottom: 20px; height: 140px; display: flex; justify-content: space-around; align-items: flex-end; position: relative; }
+        #char-player { transform: scaleX(-1); }
+        #char-customer { transform: translateX(100px); opacity: 0; }
+        .customer-in { transform: translateX(0) !important; opacity: 1 !important; }
+
+        #dumpster-stage { text-align: center; margin-top: 30px; position: relative; }
+        #dumpster-btn { cursor: pointer; background: none; border: none; padding: 0; transition: 0.1s; }
+        #dumpster-btn:active { transform: scale(0.9) rotate(-5deg); }
+        .pop-item { position: absolute; left: 50%; top: 50px; pointer-events: none; width: 64px; height: 64px; animation: popOut 1s forwards; image-rendering: pixelated; }
+        @keyframes popOut { 0% { transform: translate(-50%, 0) scale(0.5); opacity: 1; } 100% { transform: translate(calc(-50% + var(--dx)), -150px) scale(1.5) rotate(var(--rot)); opacity: 0; } }
+
+        /* ÁRBOL DE MEJORAS (100 Nodos) */
+        .tree-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-top: 20px; }
+        .tree-col { background: #1a1a1a; padding: 10px; border: 2px solid #333; height: 400px; overflow-y: auto; }
+        .upgrade-node { background: #222; border: 2px solid #444; padding: 10px; margin-bottom: 10px; text-align: center; cursor: pointer; }
+        .upgrade-node.locked { opacity: 0.5; filter: grayscale(100%); cursor: not-allowed; }
+        .upgrade-node.unlocked { border-color: var(--gold); }
+        .upgrade-node.purchased { background: var(--tree); border-color: #fff; color: #000; }
+
+        /* TUTORIAL Y OVERLAYS */
+        .overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); z-index: 999; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+        .tutorial-box { background: #222; border: 4px solid var(--gold); padding: 30px; max-width: 500px; font-size: 1.2em; }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <div style="grid-column: span 2;">💰 $<span id="money" style="color: var(--gold); font-weight: bold;">0</span> | <span id="clock-display">00:00</span></div>
+    <button onclick="showScreen('shop-screen')">TIENDA</button>
+    <button onclick="showScreen('trash-screen')">BASURA</button>
+    <button onclick="showScreen('bed-screen')">TALLER</button>
+    <button onclick="showScreen('tree-screen')" style="color: var(--tree);">ÁRBOL</button>
+    <button onclick="showScreen('debt-screen')" style="background: #600;">DEUDA</button>
+</div>
+
+<div id="tutorial-overlay" class="overlay">
+    <div class="tutorial-box">
+        <h1 style="color: var(--gold);">DEBT SURVIVOR</h1>
+        <p id="tut-text">Bienvenido a los barrios bajos. Le debes $100 a un prestamista peligroso.</p>
+        <div style="margin-top: 20px;">
+            <button onclick="nextTutorial()" style="background: var(--repair); width: 150px;">Siguiente</button>
+        </div>
+    </div>
+</div>
+
+<div id="new-day-overlay" class="overlay" style="display: none;">
+    <h1 style="font-size: 3rem; color: var(--gold);">DÍA <span id="nd-day"></span></h1>
+    <button class="action-btn" style="width: 200px;" onclick="continueDay()">EMPEZAR DÍA</button>
+</div>
+
+<div id="tree-screen" class="screen">
+    <h2>Árbol de Mejoras (100 Nodos)</h2>
+    <p>Gasta tu dinero para mejorar tus habilidades pasivas.</p>
+    <div class="tree-grid" id="tree-grid"></div>
+</div>
+
+<div id="shop-screen" class="screen active">
+    <div id="shop-stage">
+        <img id="char-player" class="pixel-char pixel-tex" src="data:image/svg+xml;utf8,<svg viewBox='0 0 8 8' xmlns='http://www.w3.org/2000/svg'><rect width='8' height='8' fill='%23457b9d'/><rect x='2' y='2' width='4' height='2' fill='%23f1c40f'/></svg>">
+        
+        <div id="offer-bubble" style="position:absolute; top: 10px; width: 100%; font-weight: bold; display: none;">
+            <div style="background: white; color: black; padding: 10px; border: 2px solid black; display: inline-block;">
+                <span id="bubble-text"></span><br>
+                <button onclick="acceptOffer()" style="background: #28a745; margin-top: 5px;">Vender</button>
+                <button onclick="rejectOffer()" style="background: #dc3545; margin-top: 5px;">Ignorar</button>
+            </div>
+        </div>
+        <img id="char-customer" class="pixel-char pixel-tex" src="data:image/svg+xml;utf8,<svg viewBox='0 0 8 8' xmlns='http://www.w3.org/2000/svg'><rect width='8' height='8' fill='%23e63946'/><rect x='2' y='2' width='4' height='2' fill='%23fff'/></svg>">
+    </div>
+    <h3>Tu Inventario</h3>
+    <div id="inventory"></div>
+</div>
+
+<div id="trash-screen" class="screen">
+    <h2 style="text-align: center;">Basurero Municipal</h2>
+    <p style="text-align: center;">Intentos: <strong id="trash-count" style="color: var(--repair);">5</strong></p>
+    <div id="dumpster-stage">
+        <button id="dumpster-btn" onclick="scavenge()">
+            <img class="pixel-tex" style="width: 150px; height: 150px;" src="data:image/svg+xml;utf8,<svg viewBox='0 0 8 8' xmlns='http://www.w3.org/2000/svg'><rect y='2' width='8' height='6' fill='%232a9d8f'/><rect width='8' height='1' fill='%23fff'/></svg>">
+        </button>
+        <div id="pop-container"></div>
+    </div>
+</div>
+
+<div id="bed-screen" class="screen">
+    <h2>Taller</h2>
+    <button class="action-btn" onclick="sleep()">DORMIR (Terminar Día)</button>
+    <hr style="border: 1px solid #333; margin: 20px 0;">
+    <div id="repair-slot" style="background: #222; padding: 20px; text-align: center; border: 2px dashed #666;"></div>
+</div>
+
+<div id="debt-screen" class="screen">
+    <h2>El Cobrador</h2>
+    <div id="debt-info" style="background: #220000; padding: 20px; border: 2px solid var(--danger);"></div>
+    <button class="action-btn" style="background: #28a745;" onclick="payDebt()">PAGAR CUOTA</button>
+</div>
+
+<script>
+    // --- DATOS DEL JUEGO Y TEXTURAS ---
+    // NOTA: Para poner tus propias texturas, cambia el 'tex' por: tex: "ruta/a/tu/imagen.png"
+    const itemsData = [
+        { n: "Radio", v: 2.0, tex: "data:image/svg+xml;utf8,<svg viewBox='0 0 8 8' xmlns='http://www.w3.org/2000/svg'><rect width='8' height='5' y='3' fill='%238d6e63'/><rect x='1' y='4' width='2' height='2' fill='%233e2723'/></svg>" },
+        { n: "Reloj", v: 1.5, tex: "data:image/svg+xml;utf8,<svg viewBox='0 0 8 8' xmlns='http://www.w3.org/2000/svg'><circle cx='4' cy='4' r='3' fill='%23ffd54f'/><rect x='3' y='2' width='1' height='2' fill='%23000'/></svg>" },
+        { n: "TV Rota", v: 3.5, tex: "data:image/svg+xml;utf8,<svg viewBox='0 0 8 8' xmlns='http://www.w3.org/2000/svg'><rect width='8' height='6' y='1' fill='%23424242'/><rect x='1' y='2' width='4' height='4' fill='%239e9e9e'/></svg>" }
+    ];
+
+    let state = {
+        money: 0, day: 1, time: 0, isPaused: true,
+        debtAmount: 100, debtPaid: false, inventory: [],
+        trashObjects: 5, maxTrash: 5, repairBoost: 40, sellBoost: 1,
+        repairingItem: null, currentOffer: null,
+        upgrades: [] // Aquí irán las 100 mejoras
+    };
+
+    const TOTAL_DAYS = 60;
+    const DAY_LENGTH = 150; // 2.5 min
+
+    // --- GENERADOR DE 100 MEJORAS ---
+    const categories = [
+        { id: 'basura', name: 'Basurero (+Intentos)', costBase: 10 },
+        { id: 'taller', name: 'Taller (+Calidad)', costBase: 15 },
+        { id: 'ventas', name: 'Ventas (+Precios)', costBase: 20 },
+        { id: 'suerte', name: 'Reputación (+Clientes)', costBase: 25 }
+    ];
+
+    function generateUpgradeTree() {
+        categories.forEach(cat => {
+            for(let level = 1; level <= 25; level++) {
+                state.upgrades.push({
+                    catId: cat.id,
+                    level: level,
+                    cost: cat.costBase * level * 2,
+                    purchased: false
+                });
+            }
+        });
+        renderUpgrades();
+    }
+
+    // --- TUTORIAL ---
+    let tutSteps = [
+        "Le debes $100 a un prestamista peligroso. Tienes 7 días para conseguir la primera cuota.",
+        "Ve al BASURERO y busca chatarra. Cada día tienes intentos limitados.",
+        "Si encuentras algo malo, ponlo en el TALLER y ve a DORMIR para arreglarlo.",
+        "Abre la TIENDA y espera clientes. ¡Vende caro y compra mejoras en el ÁRBOL!"
+    ];
+    let tutIndex = 0;
+
+    function nextTutorial() {
+        tutIndex++;
+        if (tutIndex < tutSteps.length) {
+            document.getElementById('tut-text').innerText = tutSteps[tutIndex];
+        } else {
+            document.getElementById('tutorial-overlay').style.display = 'none';
+            state.isPaused = false; // Inicia el juego
+        }
+    }
+
+    // --- BUCLE PRINCIPAL ---
+    setInterval(() => {
+        if (state.isPaused) return;
+        state.time++;
+        if (state.time >= DAY_LENGTH) sleep(); 
+        updateUI();
+
+        // Los clientes llegan según el nivel de Suerte
+        let customerChance = 0.95 - (getUpgradeLevel('suerte') * 0.01);
+        if (state.inventory.length > 0 && !state.currentOffer && Math.random() > customerChance) {
+            generateOffer();
+        }
+    }, 1000);
+
+    function updateUI() {
+        document.getElementById('money').innerText = state.money;
+        let m = Math.floor(state.time / 60);
+        let s = state.time % 60;
+        document.getElementById('clock-display').innerText = `${m}:${s < 10 ? '0' : ''}${s}`;
+
+        renderInventory();
+        renderDebt();
+        renderRepair();
+        document.getElementById('trash-count').innerText = state.trashObjects;
+    }
+
+    function showScreen(id) {
+        document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+        document.getElementById(id).classList.add('active');
+        if(id !== 'shop-screen') dismissCustomer();
+    }
+
+    function continueDay() {
+        document.getElementById('new-day-overlay').style.display = 'none';
+        state.isPaused = false;
+    }
+
+    function sleep() {
+        if (state.day % 7 === 0 && !state.debtPaid) {
+            alert("No pagaste. GAME OVER.");
+            return location.reload();
+        }
+
+        state.day++;
+        state.time = 0;
+        state.trashObjects = state.maxTrash + getUpgradeLevel('basura'); // Aplica mejora
+        state.debtPaid = false;
+        state.isPaused = true;
+        dismissCustomer();
+
+        if (state.repairingItem) {
+            let extraQuality = state.repairBoost + (getUpgradeLevel('taller') * 2); // Aplica mejora
+            state.repairingItem.quality = Math.min(100, state.repairingItem.quality + extraQuality);
+            state.inventory.push(state.repairingItem);
+            state.repairingItem = null;
+        }
+
+        document.getElementById('nd-day').innerText = state.day;
+        document.getElementById('new-day-overlay').style.display = 'flex';
+        updateUI();
+    }
+
+    // --- LÓGICAS DE JUEGO ---
+    function scavenge() {
+        if (state.trashObjects <= 0) return;
+        state.trashObjects--;
+        
+        let base = itemsData[Math.floor(Math.random() * itemsData.length)];
+        let newItem = { name: base.n, v: base.v, tex: base.tex, quality: Math.floor(Math.random() * 30) + 10 };
+        state.inventory.push(newItem);
+        
+        // Animación de la textura
+        let popCont = document.getElementById('pop-container');
+        let el = document.createElement('img');
+        el.src = newItem.tex;
+        el.className = 'pop-item';
+        el.style.setProperty('--dx', (Math.random() * 100 - 50) + 'px');
+        el.style.setProperty('--rot', (Math.random() * 360) + 'deg');
+        popCont.appendChild(el);
+        
+        setTimeout(() => el.remove(), 1000);
+        updateUI();
+    }
+
+    function generateOffer() {
+        let idx = Math.floor(Math.random() * state.inventory.length);
+        let item = state.inventory[idx];
+        
+        let salesMultiplier = 1 + (getUpgradeLevel('ventas') * 0.05); // Aplica mejora
+        let price = Math.floor((item.quality * item.v * salesMultiplier) + (Math.random() * 10));
+        
+        state.currentOffer = { price, idx };
+        document.getElementById('char-customer').classList.add('customer-in');
+
+        setTimeout(() => {
+            document.getElementById('offer-bubble').style.display = 'block';
+            document.getElementById('bubble-text').innerHTML = `<img src="${item.tex}" class="pixel-tex" style="width:32px;height:32px;vertical-align:middle;"> por <b>$${price}</b>`;
+        }, 300);
+    }
+
+    function acceptOffer() {
+        state.money += state.currentOffer.price;
+        state.inventory.splice(state.currentOffer.idx, 1);
+        dismissCustomer();
+        updateUI();
+        renderUpgrades(); // Actualiza colores del árbol si ahora puede comprar
+    }
+
+    function rejectOffer() { dismissCustomer(); }
+    function dismissCustomer() {
+        state.currentOffer = null;
+        document.getElementById('offer-bubble').style.display = 'none';
+        document.getElementById('char-customer').classList.remove('customer-in');
+    }
+
+    // --- INVENTARIO Y REPARACIÓN ---
+    function renderInventory() {
+        let inv = document.getElementById('inventory');
+        inv.innerHTML = state.inventory.length ? "" : "<p>Inventario vacío.</p>";
+        state.inventory.forEach((item, i) => {
+            inv.innerHTML += `
+                <div class="item-card">
+                    <img src="${item.tex}" class="pixel-tex">
+                    <div style="flex-grow: 1; margin: 0 10px;">
+                        <strong>${item.name}</strong><br>
+                        <small>Calidad: ${item.quality}%</small>
+                    </div>
+                    <button onclick="setRepair(${i})">⚙️</button>
+                </div>`;
+        });
+    }
+
+    function setRepair(i) {
+        if (state.repairingItem) return alert("Taller ocupado.");
+        state.repairingItem = state.inventory.splice(i, 1)[0];
+        showScreen('bed-screen');
+        updateUI();
+    }
+
+    function renderRepair() {
+        document.getElementById('repair-slot').innerHTML = state.repairingItem ? 
+            `<img src="${state.repairingItem.tex}" class="pixel-tex"><br>Reparando: ${state.repairingItem.quality}%` : 
+            "Vacío.";
+    }
+
+    function renderDebt() {
+        let left = 7 - (state.day % 7);
+        let html = `<h3>Deuda: <span style="color:var(--gold)">$${state.debtAmount}</span></h3>`;
+        html += state.debtPaid ? `<p style="color:#4caf50">✅ PAGADA.</p>` : `<p>Días para cobro: <strong>${left}</strong></p>`;
+        document.getElementById('debt-info').innerHTML = html;
+    }
+
+    function payDebt() {
+        if (state.money >= state.debtAmount && !state.debtPaid) {
+            state.money -= state.debtAmount;
+            state.debtPaid = true;
+            state.debtAmount = Math.floor(state.debtAmount * 1.5);
+            updateUI();
+            renderUpgrades();
+        }
+    }
+
+    // --- LÓGICA DEL ÁRBOL DE MEJORAS ---
+    function getUpgradeLevel(catId) {
+        let count = 0;
+        state.upgrades.forEach(u => { if(u.catId === catId && u.purchased) count++; });
+        return count;
+    }
+
+    function renderUpgrades() {
+        let grid = document.getElementById('tree-grid');
+        grid.innerHTML = "";
+        
+        categories.forEach(cat => {
+            let col = document.createElement('div');
+            col.className = 'tree-col';
+            col.innerHTML = `<h3 style="text-align:center; position:sticky; top:0; background:#1a1a1a; margin:0; padding-bottom:10px;">${cat.name}</h3>`;
+            
+            let currentLvl = getUpgradeLevel(cat.id);
+            
+            let nodesHtml = state.upgrades.filter(u => u.catId === cat.id).map(u => {
+                let status = "locked";
+                if (u.purchased) status = "purchased";
+                else if (u.level === currentLvl + 1 && state.money >= u.cost) status = "unlocked";
+                else if (u.level === currentLvl + 1) status = "locked"; // Siguiente, pero sin dinero
+                
+                return `<div class="upgrade-node ${status}" onclick="buyUpgrade('${u.catId}', ${u.level})">
+                    Lvl ${u.level}<br><small>$${u.cost}</small>
+                </div>`;
+            }).join('');
+            
+            col.innerHTML += nodesHtml;
+            grid.appendChild(col);
+        });
+    }
+
+    function buyUpgrade(catId, targetLevel) {
+        let currentLvl = getUpgradeLevel(catId);
+        if (targetLevel !== currentLvl + 1) return; // Solo puedes comprar el siguiente nivel
+        
+        let upgrade = state.upgrades.find(u => u.catId === catId && u.level === targetLevel);
+        if (state.money >= upgrade.cost) {
+            state.money -= upgrade.cost;
+            upgrade.purchased = true;
+            updateUI();
+            renderUpgrades();
+        }
+    }
+
+    // Inicializar juego
+    generateUpgradeTree();
+    updateUI();
+</script>
+</body>
+</html>
